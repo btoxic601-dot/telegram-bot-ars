@@ -1,8 +1,8 @@
 import os, json, feedparser, requests, time
 
-BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN")
-CHAT_ID   = os.environ.get("TELEGRAM_CHAT_ID")
-RSS_URL   = os.environ.get("SITE_RSS_URL")
+BOT_TOKEN   = os.environ.get("TELEGRAM_TOKEN")
+CHAT_ID     = os.environ.get("TELEGRAM_CHAT_ID")
+RSS_URL     = os.environ.get("SITE_RSS_URL")
 WANTED_TAGS = [t.strip().lower() for t in os.environ.get("WANTED_TAGS","").split(",") if t.strip()]
 
 raw_map = os.environ.get("CATEGORY_MAP", "{}")
@@ -32,49 +32,49 @@ def tags_of(entry):
         if n: out.append(n.strip().lower())
     return out
 
+def author_of(entry):
+    a = entry.get("author","") or ""
+    if "(" in a and a.endswith(")"): a = a[a.find("(")+1:-1]
+    return a.strip()
+
+def build_message(entry, tag):
+    cfg   = CATEGORY_MAP.get(tag, {})
+    emoji = cfg.get("emoji","📌")
+    label = cfg.get("label", tag.title())
+    
+    # Custom Author & Description
+    custom_author = cfg.get("custom_author", author_of(entry))
+    custom_desc   = cfg.get("custom_description", "")
+
+    text = f"{emoji} **{label}**\n\n**{entry.title}**\n"
+    if custom_author:
+        text += f"✍️ *{custom_author}*\n"
+    if custom_desc:
+        text += f"\n{custom_desc}\n"
+        
+    text += f"\n🔗 [Read More]({entry.link})"
+    return text
+
 def main():
-    print("--- STARTING BOT ---")
-    print(f"RSS URL: {RSS_URL}")
-    print(f"Looking for tags: {WANTED_TAGS}")
-    
     posted = load_posted()
-    print(f"Already posted links: {len(posted)}")
+    feed   = feedparser.parse(RSS_URL)
     
-    feed = feedparser.parse(RSS_URL)
-    print(f"Total articles found in feed: {len(feed.entries)}")
-    
-    if len(feed.entries) == 0:
-        print("❌ ERROR: No articles found! Is your RSS URL correct?")
-        return
-
-    # Let's look at the newest article
-    newest = feed.entries[0]
-    print(f"\nNewest article: {newest.title}")
-    print(f"Tags on newest article: {tags_of(newest)}")
-    print(f"Link: {newest.link}")
-
     for entry in reversed(feed.entries):
-        if entry.link in posted:
-            print(f"Skipping (already posted): {entry.title}")
-            continue
+        if entry.link in posted: continue
             
-        tags = tags_of(entry)
-        matched = next((t for t in tags if not WANTED_TAGS or t in WANTED_TAGS), None)
-        
-        if not matched:
-            print(f"Skipping (tag mismatch): {entry.title} - Tags are {tags}")
-            continue
+        matched = next((t for t in tags_of(entry) if not WANTED_TAGS or t in WANTED_TAGS), None)
+        if not matched: continue
             
-        print(f"✅ MATCH FOUND! Sending to Telegram: {entry.title}")
-        
-        # Send message
-        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-        payload = {"chat_id": CHAT_ID, "text": f"New post: {entry.title}\n{entry.link}"}
-        response = requests.post(url, json=payload)
-        
-        print(f"Telegram response: {response.text}")
+        # Send to Telegram
+        payload = {
+            "chat_id": CHAT_ID, 
+            "text": build_message(entry, matched), 
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": False
+        }
+        requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", json=payload, timeout=15)
         save_posted(entry.link)
-        break # Stop after one post so we don't spam
+        time.sleep(1)
 
 if __name__ == "__main__":
     main()
